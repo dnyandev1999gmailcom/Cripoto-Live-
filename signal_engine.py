@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -146,14 +147,41 @@ def analyze_asset(exchange: Any, symbol: str, timeframe: str) -> dict[str, Any]:
     }
 
 
+def _analyze_with_fallback(
+    exchange: Any, symbol: str, timeframe: str
+) -> dict[str, Any]:
+    candidates = (symbol, "PAXG/USD") if symbol == "PAXG/USDT" else (symbol,)
+    failures: list[str] = []
+    for candidate in candidates:
+        try:
+            return analyze_asset(exchange, candidate, timeframe)
+        except Exception as error:
+            failures.append(f"{candidate}: {error}")
+    raise RuntimeError("; ".join(failures))
+
+
 def generate_signals() -> dict[str, list[dict[str, Any]]]:
-    exchange = ccxt.binance({"enableRateLimit": True})
-    exchange.load_markets()
-    result: dict[str, list[dict[str, Any]]] = {}
+    exchange = ccxt.kraken({"enableRateLimit": True})
+    result: dict[str, list[dict[str, Any]]] = {
+        timeframe: [] for timeframe in TIMEFRAMES
+    }
+    try:
+        exchange.load_markets()
+    except Exception as error:
+        print(f"Unable to load Kraken markets: {error}", file=sys.stderr)
+        return result
+
     for timeframe in TIMEFRAMES:
-        result[timeframe] = [
-            analyze_asset(exchange, symbol, timeframe) for symbol in SYMBOLS
-        ]
+        for symbol in SYMBOLS:
+            try:
+                result[timeframe].append(
+                    _analyze_with_fallback(exchange, symbol, timeframe)
+                )
+            except Exception as error:
+                print(
+                    f"Skipping {symbol} ({timeframe}) after fetch failure: {error}",
+                    file=sys.stderr,
+                )
     return result
 
 
