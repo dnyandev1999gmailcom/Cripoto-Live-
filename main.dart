@@ -35,9 +35,29 @@ class SignalDashboardScreen extends StatefulWidget {
 }
 
 class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
-  static final Uri _signalsUri = Uri.parse(
+  static final Uri _dataUrl = Uri.parse(
     'https://raw.githubusercontent.com/dnyandev1999gmailcom/Cripoto-Live-/main/signals.json',
   );
+  static const Set<String> _timeframes = {'1h', '4h'};
+  static const Set<String> _signalFields = {
+    'symbol',
+    'timeframe',
+    'price',
+    'ema50',
+    'sma200',
+    'rsi',
+    'atr',
+    'volumeMa20',
+    'high',
+    'low',
+    'pattern',
+    'signal',
+    'reason',
+    'stopLoss',
+    'targets',
+    'winRate',
+    'totalTrades',
+  };
   static const List<String> _exchanges = [
     'Delta Exchange India',
     'CoinSwitch PRO',
@@ -62,13 +82,31 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
       _errorMessage = null;
     });
     try {
-      final response = await http.get(_signalsUri);
+      final response = await http.get(_dataUrl);
       if (response.statusCode != 200) {
         throw Exception('Signal service returned HTTP ${response.statusCode}');
       }
       final decoded = jsonDecode(response.body);
-      if (decoded is! Map<String, dynamic>) {
-        throw const FormatException('Signal response must be a JSON object');
+      if (decoded is! Map<String, dynamic> ||
+          !decoded.keys.toSet().containsAll(_timeframes) ||
+          decoded.keys.toSet().difference(_timeframes).isNotEmpty) {
+        throw const FormatException(
+          'Signal response has an invalid timeframe map',
+        );
+      }
+      for (final timeframe in _timeframes) {
+        final records = decoded[timeframe];
+        if (records is! List ||
+            records.any(
+              (record) =>
+                  record is! Map<String, dynamic> ||
+                  !record.keys.toSet().containsAll(_signalFields) ||
+                  record['timeframe'] != timeframe,
+            )) {
+          throw FormatException(
+            'Signal response has invalid $timeframe records',
+          );
+        }
       }
       if (!mounted) return;
       setState(() {
