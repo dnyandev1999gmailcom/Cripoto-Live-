@@ -10,21 +10,19 @@ class CryptoSignalApp extends StatelessWidget {
   const CryptoSignalApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Crypto Rules Scanner',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF0B0E14),
-        cardColor: const Color(0xFF151A23),
-        colorScheme: const ColorScheme.dark(
-          primary: Colors.cyanAccent,
-          surface: Color(0xFF151A23),
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'Market Rules Dashboard',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData.dark().copyWith(
+          scaffoldBackgroundColor: const Color(0xFF0B0E14),
+          cardColor: const Color(0xFF151A23),
+          colorScheme: const ColorScheme.dark(
+            primary: Colors.cyanAccent,
+            surface: Color(0xFF151A23),
+          ),
         ),
-      ),
-      home: const SignalDashboardScreen(),
-    );
-  }
+        home: const SignalDashboardScreen(),
+      );
 }
 
 class SignalDashboardScreen extends StatefulWidget {
@@ -38,42 +36,47 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
   static final Uri _dataUrl = Uri.parse(
     'https://raw.githubusercontent.com/dnyandev1999gmailcom/Cripoto-Live-/main/signals.json',
   );
-  static const Set<String> _timeframes = {'1h', '4h'};
-  static const Set<String> _signalFields = {
-    'symbol',
-    'timeframe',
-    'price',
-    'ema50',
-    'sma200',
-    'rsi',
-    'atr',
-    'volumeMa20',
-    'high',
-    'low',
-    'pattern',
-    'signal',
-    'reason',
-    'stopLoss',
-    'targets',
-    'winRate',
-    'totalTrades',
-  };
-  static const List<String> _exchanges = [
+  static const List<String> _timeframes = ['1h', '4h'];
+  static const List<String> _cryptoExchanges = [
     'Delta Exchange India',
     'CoinSwitch PRO',
     'Binance',
   ];
+  static const List<String> _usExchanges = ['NASDAQ', 'NYSE'];
+  static const Map<String, String> _tickerExchanges = {
+    'AAPL': 'NASDAQ',
+    'NVDA': 'NASDAQ',
+    'TSLA': 'NASDAQ',
+    'SPY': 'NYSE',
+  };
 
-  String _selectedExchange = _exchanges.first;
+  String _market = 'crypto';
+  String _selectedExchange = _cryptoExchanges.first;
   String _selectedTimeframe = '4h';
+  String _mode = 'Spot';
   Map<String, dynamic>? _signals;
   bool _isLoading = true;
   String? _errorMessage;
+  bool _proPreviewUnlocked = false;
 
   @override
   void initState() {
     super.initState();
     _fetchSignals();
+  }
+
+  List<dynamic> get _currentSignals {
+    final marketData = _signals?[_market];
+    final timeframeData = marketData is Map
+        ? marketData[_selectedTimeframe]
+        : null;
+    if (timeframeData is! List) return const [];
+    if (_market != 'us_market') return timeframeData;
+    return timeframeData.where((record) {
+      if (record is! Map) return false;
+      final venue = record['exchange'] ?? _tickerExchanges[record['symbol']];
+      return venue == _selectedExchange;
+    }).toList();
   }
 
   Future<void> _fetchSignals() async {
@@ -88,24 +91,32 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
       }
       final decoded = jsonDecode(response.body);
       if (decoded is! Map<String, dynamic> ||
-          !decoded.keys.toSet().containsAll(_timeframes) ||
-          decoded.keys.toSet().difference(_timeframes).isNotEmpty) {
-        throw const FormatException(
-          'Signal response has an invalid timeframe map',
-        );
+          !decoded.keys.toSet().containsAll({'crypto', 'us_market'})) {
+        throw const FormatException('Signal response has no market sections');
       }
-      for (final timeframe in _timeframes) {
-        final records = decoded[timeframe];
-        if (records is! List ||
-            records.any(
-              (record) =>
-                  record is! Map<String, dynamic> ||
-                  !record.keys.toSet().containsAll(_signalFields) ||
-                  record['timeframe'] != timeframe,
-            )) {
-          throw FormatException(
-            'Signal response has invalid $timeframe records',
-          );
+      for (final market in ['crypto', 'us_market']) {
+        final marketData = decoded[market];
+        if (marketData is! Map<String, dynamic> ||
+            !marketData.keys.toSet().containsAll(_timeframes)) {
+          throw FormatException('Signal response has invalid $market data');
+        }
+        for (final timeframe in _timeframes) {
+          final records = marketData[timeframe];
+          if (records is! List ||
+              records.any(
+                (record) =>
+                    record is! Map<String, dynamic> ||
+                    record['timeframe'] != timeframe ||
+                    record['symbol'] == null ||
+                    record['price'] == null ||
+                    record['stopLoss'] == null ||
+                    record['targets'] is! List ||
+                    (record['targets'] as List).length != 5,
+              )) {
+            throw FormatException(
+              'Signal response has invalid $market $timeframe records',
+            );
+          }
         }
       }
       if (!mounted) return;
@@ -116,7 +127,8 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _errorMessage = 'सिग्नल लोड झाले नाहीत. इंटरनेट किंवा डेटा URL तपासा.';
+        _errorMessage =
+            'Signals could not be loaded. Check your internet connection or data URL.';
         _isLoading = false;
       });
     }
@@ -133,16 +145,28 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
     }
   }
 
+  void _selectMarket(String market) {
+    setState(() {
+      _market = market;
+      _selectedExchange =
+          market == 'crypto' ? _cryptoExchanges.first : _usExchanges.first;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final dynamic timeframeData = _signals?[_selectedTimeframe];
-    final List<dynamic> signals =
-        timeframeData is List ? timeframeData : const <dynamic>[];
-
+    final signals = _currentSignals;
+    final quickPanelSignal = signals.isNotEmpty
+        ? signals.first as Map<String, dynamic>
+        : null;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Crypto Rules Scanner'),
+        title: const Text('Market Rules Dashboard'),
         actions: [
+          TextButton(
+            onPressed: () => _showProPlan(context),
+            child: const Text('Pro Plan (Monthly)'),
+          ),
           IconButton(
             tooltip: 'Refresh signals',
             icon: const Icon(Icons.refresh, color: Colors.cyanAccent),
@@ -153,42 +177,84 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
-            child: Row(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+            child: Column(
               children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    value: _selectedExchange,
-                    decoration: const InputDecoration(
-                      labelText: 'Exchange',
-                      border: OutlineInputBorder(),
-                      contentPadding:
-                          EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    ),
-                    dropdownColor: const Color(0xFF151A23),
-                    items: _exchanges
-                        .map((exchange) => DropdownMenuItem(
-                              value: exchange,
-                              child: Text(exchange,
-                                  overflow: TextOverflow.ellipsis),
-                            ))
-                        .toList(),
-                    onChanged: (value) {
-                      if (value != null) {
-                        setState(() => _selectedExchange = value);
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(width: 10),
                 SegmentedButton<String>(
                   segments: const [
-                    ButtonSegment(value: '1h', label: Text('1H')),
-                    ButtonSegment(value: '4h', label: Text('4H')),
+                    ButtonSegment(value: 'crypto', label: Text('Crypto')),
+                    ButtonSegment(value: 'us_market', label: Text('US Market')),
                   ],
-                  selected: {_selectedTimeframe},
-                  onSelectionChanged: (selection) =>
-                      setState(() => _selectedTimeframe = selection.first),
+                  selected: {_market},
+                  onSelectionChanged: (value) => _selectMarket(value.first),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        value: _selectedExchange,
+                        decoration: InputDecoration(
+                          labelText:
+                              _market == 'crypto' ? 'Crypto exchange' : 'Venue',
+                          border: const OutlineInputBorder(),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                        ),
+                        dropdownColor: const Color(0xFF151A23),
+                        items: (_market == 'crypto'
+                                ? _cryptoExchanges
+                                : _usExchanges)
+                            .map((exchange) => DropdownMenuItem(
+                                  value: exchange,
+                                  child: Text(exchange,
+                                      overflow: TextOverflow.ellipsis),
+                                ))
+                            .toList(),
+                        onChanged: (value) {
+                          if (value != null) {
+                            setState(() => _selectedExchange = value);
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: '1h', label: Text('1H')),
+                        ButtonSegment(value: '4h', label: Text('4H')),
+                      ],
+                      selected: {_selectedTimeframe},
+                      onSelectionChanged: (selection) =>
+                          setState(() => _selectedTimeframe = selection.first),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    const Text('Mode'),
+                    const SizedBox(width: 12),
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'Spot', label: Text('Spot')),
+                        ButtonSegment(
+                          value: 'F&O',
+                          label: Text('Futures & Options'),
+                        ),
+                      ],
+                      selected: {_mode},
+                      onSelectionChanged: (selection) =>
+                          setState(() => _mode = selection.first),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Crypto data: Kraken • US data: yfinance. Venue selection is for display context only; no orders are routed.',
+                  style: TextStyle(color: Colors.white54, fontSize: 11),
                 ),
               ],
             ),
@@ -203,13 +269,14 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
                           child: Text(
                             _errorMessage!,
                             textAlign: TextAlign.center,
-                            style:
-                                const TextStyle(color: Colors.redAccent),
+                            style: const TextStyle(color: Colors.redAccent),
                           ),
                         ),
                       )
                     : signals.isEmpty
-                        ? const Center(child: Text('सिग्नल उपलब्ध नाहीत.'))
+                        ? const Center(
+                            child: Text('No market data available for this venue.'),
+                          )
                         : RefreshIndicator(
                             onRefresh: _fetchSignals,
                             child: ListView.builder(
@@ -221,10 +288,9 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
                                     signals[index] as Map<String, dynamic>;
                                 final symbol = item['symbol'].toString();
                                 final signal = item['signal'].toString();
-                                final color = _signalColor(signal);
-                                final targets = item['targets'] is List
-                                    ? item['targets'] as List<dynamic>
-                                    : const <dynamic>[];
+                                final bias =
+                                    (item['bias'] ?? 'NO TRADE').toString();
+                                final targets = item['targets'] as List;
                                 return Card(
                                   margin: const EdgeInsets.only(bottom: 12),
                                   shape: RoundedRectangleBorder(
@@ -240,6 +306,9 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
                                         builder: (_) => TradingViewChartScreen(
                                           symbol: symbol,
                                           timeframe: _selectedTimeframe,
+                                          market: _market,
+                                          signal: item,
+                                          onOpenPro: () => _showProPlan(context),
                                         ),
                                       ),
                                     ),
@@ -265,7 +334,7 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
                                                       ),
                                                     ),
                                                     Text(
-                                                      'Price: \$${item['price']}  •  RSI: ${item['rsi']}',
+                                                      'Price: ${item['price']}  •  RSI: ${item['rsi']}',
                                                       style: const TextStyle(
                                                           color:
                                                               Colors.white70),
@@ -274,29 +343,54 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
                                                 ),
                                               ),
                                               _SignalBadge(
-                                                  signal: signal, color: color),
+                                                signal: signal,
+                                                color: _signalColor(signal),
+                                              ),
                                             ],
                                           ),
                                           const SizedBox(height: 10),
                                           Wrap(
-                                            spacing: 16,
+                                            spacing: 14,
                                             runSpacing: 4,
                                             children: [
-                                              _Detail('High', item['high']),
-                                              _Detail('Low', item['low']),
-                                              _Detail(
-                                                  'Pattern', item['pattern']),
+                                              _Detail('Structure',
+                                                  item['structureTag']),
+                                              _Detail('Trend cloud',
+                                                  item['trendCloud']),
+                                              _Detail('Pattern', item['pattern']),
                                             ],
                                           ),
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            'Rule bias: $bias',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              color: bias.contains('SHORT')
+                                                  ? Colors.redAccent
+                                                  : bias.contains('LONG')
+                                                      ? Colors.greenAccent
+                                                      : Colors.amberAccent,
+                                            ),
+                                          ),
+                                          if (_mode == 'F&O') ...[
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              'Indicative reference levels — not an options chain or recommendation.',
+                                              style: TextStyle(
+                                                color: Colors.amber.shade200,
+                                                fontSize: 11,
+                                              ),
+                                            ),
+                                          ],
                                           const SizedBox(height: 6),
                                           Text(
-                                            'कारण: ${item['reason'] ?? ''}',
+                                            item['reason']?.toString() ?? '',
                                             style: const TextStyle(
                                                 color: Colors.white70),
                                           ),
                                           const SizedBox(height: 6),
                                           Text(
-                                            'Stop Loss: \$${item['stopLoss']}  •  Win rate: ${item['winRate']}% (${item['totalTrades']} trades)',
+                                            '${item['atrStopLossTag'] ?? 'ATR Stop-Loss'}: ${item['stopLoss']}  •  ATR: ${item['atr']}',
                                             style: const TextStyle(
                                                 color: Colors.white70),
                                           ),
@@ -307,15 +401,23 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
                                             children: List<Widget>.generate(
                                               5,
                                               (targetIndex) => Text(
-                                                'TP${targetIndex + 1}: \$${targetIndex < targets.length ? targets[targetIndex] : '—'}',
+                                                'TP${targetIndex + 1}: ${targets[targetIndex]}',
                                                 style: const TextStyle(
                                                     color: Colors.cyanAccent),
                                               ),
                                             ),
                                           ),
                                           const SizedBox(height: 8),
+                                          Text(
+                                            'Historical sample: ${item['winRate']}% (${item['totalTrades']} completed trades; not predictive)',
+                                            style: const TextStyle(
+                                              color: Colors.white54,
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 6),
                                           const Text(
-                                            'चार्ट पाहण्यासाठी टॅप करा',
+                                            'Tap to open the full chart',
                                             style: TextStyle(
                                                 color: Colors.cyanAccent,
                                                 fontSize: 12),
@@ -331,8 +433,96 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
           ),
         ],
       ),
+      bottomNavigationBar: _FoQuickPanel(
+        signal: quickPanelSignal,
+        mode: _mode,
+      ),
     );
   }
+
+  Future<void> _showProPlan(BuildContext context) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF151A23),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setModalState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Pro Plan (Monthly)',
+                    style:
+                        TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                const Text(
+                  'Preview LuxAlgo-style Smart Money structure and F&O rule alerts. Informational alerts only; no order execution or profit guarantees.',
+                  style: TextStyle(color: Colors.white70),
+                ),
+                const SizedBox(height: 16),
+                _PlanTier(
+                  name: 'Pro Signals',
+                  price: '\$9.99 / month',
+                  detail: 'Structure tags, trend cloud and alert previews',
+                ),
+                _PlanTier(
+                  name: 'Pro F&O',
+                  price: '\$19.99 / month',
+                  detail: 'F&O bias, level alerts and risk tools',
+                ),
+                const Divider(height: 22),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Unlock local preview'),
+                  subtitle: const Text(
+                      'Preview-only toggle; no payment is processed.'),
+                  value: _proPreviewUnlocked,
+                  onChanged: (value) {
+                    setState(() => _proPreviewUnlocked = value);
+                    setModalState(() {});
+                  },
+                ),
+                const Text(
+                  'Payment gateway integration is not connected.',
+                  style: TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PlanTier extends StatelessWidget {
+  const _PlanTier({
+    required this.name,
+    required this.price,
+    required this.detail,
+  });
+
+  final String name;
+  final String price;
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) => Card(
+        child: ListTile(
+          title: Text(name),
+          subtitle: Text(detail),
+          trailing: Text(
+            price,
+            style: const TextStyle(
+                color: Colors.cyanAccent, fontWeight: FontWeight.bold),
+          ),
+        ),
+      );
 }
 
 class _SignalBadge extends StatelessWidget {
@@ -367,15 +557,223 @@ class _Detail extends StatelessWidget {
       );
 }
 
+class _FoQuickPanel extends StatefulWidget {
+  const _FoQuickPanel({required this.signal, required this.mode});
+
+  final Map<String, dynamic>? signal;
+  final String mode;
+
+  @override
+  State<_FoQuickPanel> createState() => _FoQuickPanelState();
+}
+
+class _FoQuickPanelState extends State<_FoQuickPanel> {
+  final TextEditingController _capitalController =
+      TextEditingController(text: '1000');
+  final TextEditingController _riskController =
+      TextEditingController(text: '1');
+  bool _expanded = true;
+
+  @override
+  void dispose() {
+    _capitalController.dispose();
+    _riskController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.signal;
+    final price = _number(item?['price']);
+    final stop = _number(item?['stopLoss']);
+    final atr = _number(item?['atr']);
+    final unitRisk = (price - stop).abs();
+    final longTarget = price + 1.5 * atr;
+    final shortTarget = price - 1.5 * atr;
+    final capital = double.tryParse(_capitalController.text) ?? 0;
+    final riskPercent = double.tryParse(_riskController.text) ?? 0;
+    final riskAmount = capital * riskPercent / 100;
+    final positionSize = unitRisk > 0 ? riskAmount / unitRisk : 0.0;
+    final longStop = price > 0 && atr > 0 ? price - 1.5 * atr : stop;
+    final shortStop = price > 0 && atr > 0 ? price + 1.5 * atr : stop;
+
+    return Material(
+      color: const Color(0xFF151A23),
+      elevation: 16,
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              dense: true,
+              title: const Text(
+                'F&O Quick Panel · educational levels only',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              trailing: IconButton(
+                tooltip: _expanded ? 'Collapse panel' : 'Expand panel',
+                icon: Icon(_expanded ? Icons.expand_more : Icons.expand_less),
+                onPressed: () => setState(() => _expanded = !_expanded),
+              ),
+            ),
+            if (_expanded)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (item == null)
+                      const Text('Select a market with available data.')
+                    else ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _QuickLevel(
+                              title: 'Long / Call reference',
+                              entry: price,
+                              stop: longStop,
+                              target: longTarget,
+                              color: Colors.greenAccent,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _QuickLevel(
+                              title: 'Short / Put reference',
+                              entry: price,
+                              stop: shortStop,
+                              target: shortTarget,
+                              color: Colors.redAccent,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _RiskInput(
+                              label: 'Capital',
+                              controller: _capitalController,
+                              onChanged: (_) => setState(() {}),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _RiskInput(
+                              label: 'Risk %',
+                              controller: _riskController,
+                              onChanged: (_) => setState(() {}),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Risk: ${riskAmount.toStringAsFixed(2)}\nSize: ${positionSize.toStringAsFixed(4)} units',
+                              style: const TextStyle(
+                                  color: Colors.cyanAccent, fontSize: 11),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Text(
+                      widget.mode == 'F&O'
+                          ? 'Leverage magnifies losses; position size is a rough underlying-unit estimate and excludes fees, contract multipliers and slippage.'
+                          : 'Illustrative setup levels only. No trades are placed. Leverage can magnify losses.',
+                      style: const TextStyle(
+                          color: Colors.amberAccent, fontSize: 10),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  double _number(dynamic value) =>
+      value is num ? value.toDouble() : double.tryParse('$value') ?? 0;
+}
+
+class _QuickLevel extends StatelessWidget {
+  const _QuickLevel({
+    required this.title,
+    required this.entry,
+    required this.stop,
+    required this.target,
+    required this.color,
+  });
+
+  final String title;
+  final double entry;
+  final double stop;
+  final double target;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          border: Border.all(color: color.withOpacity(0.6)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title,
+                style: TextStyle(color: color, fontWeight: FontWeight.bold)),
+            Text('Level: ${entry.toStringAsFixed(2)}  •  ATR stop: ${stop.toStringAsFixed(2)}',
+                style: const TextStyle(fontSize: 10, color: Colors.white70)),
+            Text('Reference target: ${target.toStringAsFixed(2)}',
+                style: const TextStyle(fontSize: 10, color: Colors.white70)),
+          ],
+        ),
+      );
+}
+
+class _RiskInput extends StatelessWidget {
+  const _RiskInput({
+    required this.label,
+    required this.controller,
+    required this.onChanged,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) => TextField(
+        controller: controller,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        onChanged: onChanged,
+        decoration: InputDecoration(
+          labelText: label,
+          isDense: true,
+          border: const OutlineInputBorder(),
+        ),
+      );
+}
+
 class TradingViewChartScreen extends StatefulWidget {
   const TradingViewChartScreen({
     required this.symbol,
     required this.timeframe,
+    required this.market,
+    required this.signal,
+    required this.onOpenPro,
     super.key,
   });
 
   final String symbol;
   final String timeframe;
+  final String market;
+  final Map<String, dynamic> signal;
+  final VoidCallback onOpenPro;
 
   @override
   State<TradingViewChartScreen> createState() =>
@@ -388,8 +786,9 @@ class _TradingViewChartScreenState extends State<TradingViewChartScreen> {
   @override
   void initState() {
     super.initState();
-    final tradingViewSymbol =
-        'BINANCE:${widget.symbol.replaceAll('/', '')}';
+    final tradingViewSymbol = widget.market == 'crypto'
+        ? 'BINANCE:${widget.symbol.replaceAll('/', '')}'
+        : '${widget.signal['exchange'] ?? 'NASDAQ'}:${widget.symbol}';
     final interval = widget.timeframe == '1h' ? '60' : '240';
     final html = '''
 <!DOCTYPE html>
@@ -411,8 +810,9 @@ class _TradingViewChartScreenState extends State<TradingViewChartScreen> {
         "style": "1",
         "locale": "en",
         "container_id": "chart",
+        "hide_side_toolbar": false,
         "hide_top_toolbar": false,
-        "allow_symbol_change": false,
+        "allow_symbol_change": true,
         "studies": ["MASimple@tv-basicstudies", "MAExp@tv-basicstudies", "RSI@tv-basicstudies"]
       });
     </script>
@@ -427,7 +827,19 @@ class _TradingViewChartScreenState extends State<TradingViewChartScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(widget.symbol)),
+        appBar: AppBar(
+          title: Text(widget.symbol),
+          actions: [
+            TextButton(
+              onPressed: widget.onOpenPro,
+              child: const Text('Pro Plan (Monthly)'),
+            ),
+          ],
+        ),
         body: WebViewWidget(controller: _controller),
+        bottomNavigationBar: _FoQuickPanel(
+          signal: widget.signal,
+          mode: 'F&O',
+        ),
       );
 }
