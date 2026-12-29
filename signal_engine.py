@@ -6,9 +6,17 @@ from typing import Any
 import ccxt
 import numpy as np
 import pandas as pd
+import yfinance as yf
 
 
-SYMBOLS = ("BTC/USDT", "ETH/USDT", "PAXG/USDT")
+CRYPTO_SYMBOLS = ("BTC/USDT", "ETH/USDT", "PAXG/USDT")
+US_MARKET_SYMBOLS = ("AAPL", "NVDA", "TSLA", "SPY")
+US_MARKET_EXCHANGES = {
+    "AAPL": "NASDAQ",
+    "NVDA": "NASDAQ",
+    "TSLA": "NASDAQ",
+    "SPY": "NYSE",
+}
 TIMEFRAMES = ("1h", "4h")
 OUTPUT_PATH = Path(__file__).with_name("signals.json")
 
@@ -70,10 +78,10 @@ def _signal_for(row: pd.Series) -> tuple[str, str]:
     )
 
     if uptrend and momentum_buy and volume_confirmed:
-        return "BUY", "किंमत 50 EMA आणि 200 SMA च्या वर आहे; RSI व व्हॉल्यूम खरेदीला साथ देत आहेत."
+        return "BUY", "Price is above the 50 EMA and 200 SMA, with RSI and volume confirmation."
     if row["close"] < row["ema_50"] or row["rsi"] > 75:
-        return "SELL", "किंमत 50 EMA खाली आहे किंवा RSI 75 पेक्षा जास्त आहे."
-    return "WAIT", "स्पष्ट ट्रेंड आणि व्हॉल्यूमची पुष्टी मिळेपर्यंत प्रतीक्षा करा."
+        return "SELL", "Price is below the 50 EMA or RSI is above 75."
+    return "WAIT", "Wait for a clearer trend and volume confirmation."
 
 
 def backtest(frame: pd.DataFrame) -> tuple[float, int]:
@@ -104,14 +112,11 @@ def backtest(frame: pd.DataFrame) -> tuple[float, int]:
     return round(win_rate, 1), completed_trades
 
 
-def analyze_asset(exchange: Any, symbol: str, timeframe: str) -> dict[str, Any]:
-    bars = exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=500)
-    if len(bars) < 201:
+def _build_signal(
+    candles: pd.DataFrame, symbol: str, timeframe: str, market: str
+) -> dict[str, Any]:
+    if len(candles) < 201:
         raise ValueError(f"Not enough OHLCV candles for {symbol} ({timeframe})")
-
-    candles = pd.DataFrame(
-        bars, columns=("timestamp", "open", "high", "low", "close", "volume")
-    )
     frame = add_indicators(candles)
     row = frame.iloc[-1]
     previous = frame.iloc[-2]
@@ -121,14 +126,40 @@ def analyze_asset(exchange: Any, symbol: str, timeframe: str) -> dict[str, Any]:
     signal, reason = _signal_for(row)
     entry = float(row["close"])
     atr = float(row["atr"])
-    stop_loss = entry - (1.5 * atr)
-    risk = entry - stop_loss
-    targets = [round(entry + risk * multiple, 8) for multiple in (1, 1.5, 2, 2.5, 3)]
+    previous_high = float(frame["high"].iloc[-25:-1].max())
+    previous_low = float(frame["low"].iloc[-25:-1].min())
+    bullish_cross = previous["close"] <= previous["ema_50"] < row["close"]
+    bearish_cross = previous["close"] >= previous["ema_50"] > row["close"]
+    if row["close"] > previous_high:
+        structure = "BOS Bullish"
+    elif bullish_cross or bearish_cross:
+        structure = "CHoCH Reversal"
+    else:
+        structure = "Range Consolidation"
+
+    bullish_cloud = row["ema_50"] > row["sma_200"]
+    trend_cloud = "Bullish Cloud" if bullish_cloud else "Bearish Cloud"
+    bias = (
+        "CALL / LONG"
+        if bullish_cloud and row["close"] >= row["ema_50"] and row["rsi"] < 70
+        else "PUT / SHORT"
+        if not bullish_cloud and row["close"] <= row["ema_50"] and row["rsi"] > 30
+        else "NO TRADE"
+    )
+    direction = -1 if bias == "PUT / SHORT" else 1
+    stop_loss = entry - (direction * 1.5 * atr)
+    risk = abs(entry - stop_loss)
+    targets = [
+        round(entry + direction * risk * multiple, 8)
+        for multiple in (1, 1.5, 2, 2.5, 3)
+    ]
     win_rate, total_trades = backtest(frame)
 
     return {
         "symbol": symbol,
         "timeframe": timeframe,
+        "market": market,
+        "exchange": US_MARKET_EXCHANGES.get(symbol) if market == "us_market" else None,
         "price": round(entry, 8),
         "ema50": round(float(row["ema_50"]), 8),
         "sma200": round(float(row["sma_200"]), 8),
@@ -140,11 +171,54 @@ def analyze_asset(exchange: Any, symbol: str, timeframe: str) -> dict[str, Any]:
         "pattern": detect_pattern(row, previous),
         "signal": signal,
         "reason": reason,
+        "structureTag": structure,
+        "trendCloud": trend_cloud,
+        "atrStopLossTag": "ATR Stop-Loss (1.5x ATR)",
         "stopLoss": round(stop_loss, 8),
         "targets": targets,
+        "bias": bias,
         "winRate": win_rate,
         "totalTrades": total_trades,
     }
+
+
+def analyze_asset(exchange: Any, symbol: str, timeframe: str) -> dict[str, Any]:
+    bars = exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=500)
+    candles = pd.DataFrame(
+        bars, columns=("timestamp", "open", "high", "low", "close", "volume")
+    )
+    return _build_signal(candles, symbol, timeframe, "crypto")
+
+
+def _analyze_us_asset(symbol: str, timeframe: str) -> dict[str, Any]:
+    downloaded = yf.download(
+        symbol,
+        period="730d",
+        interval="1h",
+        auto_adjust=True,
+        progress=False,
+        threads=False,
+    )
+    if downloaded.empty:
+        raise ValueError(f"No yfinance data returned for {symbol}")
+    if isinstance(downloaded.columns, pd.MultiIndex):
+        downloaded.columns = downloaded.columns.get_level_values(0)
+    hourly = downloaded.rename(columns=str.lower)
+    hourly.index = pd.to_datetime(hourly.index)
+    if timeframe == "4h":
+        candles = hourly.resample("4h", label="right", closed="right").agg(
+            {
+                "open": "first",
+                "high": "max",
+                "low": "min",
+                "close": "last",
+                "volume": "sum",
+            }
+        ).dropna()
+    else:
+        candles = hourly.dropna(subset=["open", "high", "low", "close", "volume"])
+    candles = candles.reset_index(drop=True)
+    return _build_signal(candles, symbol, timeframe, "us_market")
 
 
 def _analyze_with_fallback(
@@ -160,26 +234,38 @@ def _analyze_with_fallback(
     raise RuntimeError("; ".join(failures))
 
 
-def generate_signals() -> dict[str, list[dict[str, Any]]]:
+def generate_signals() -> dict[str, dict[str, list[dict[str, Any]]]]:
     exchange = ccxt.kraken({"enableRateLimit": True})
-    result: dict[str, list[dict[str, Any]]] = {
-        timeframe: [] for timeframe in TIMEFRAMES
+    result: dict[str, dict[str, list[dict[str, Any]]]] = {
+        market: {timeframe: [] for timeframe in TIMEFRAMES}
+        for market in ("crypto", "us_market")
     }
     try:
         exchange.load_markets()
     except Exception as error:
         print(f"Unable to load Kraken markets: {error}", file=sys.stderr)
-        return result
+    else:
+        for timeframe in TIMEFRAMES:
+            for symbol in CRYPTO_SYMBOLS:
+                try:
+                    result["crypto"][timeframe].append(
+                        _analyze_with_fallback(exchange, symbol, timeframe)
+                    )
+                except Exception as error:
+                    print(
+                        f"Skipping {symbol} ({timeframe}) after fetch failure: {error}",
+                        file=sys.stderr,
+                    )
 
     for timeframe in TIMEFRAMES:
-        for symbol in SYMBOLS:
+        for symbol in US_MARKET_SYMBOLS:
             try:
-                result[timeframe].append(
-                    _analyze_with_fallback(exchange, symbol, timeframe)
+                result["us_market"][timeframe].append(
+                    _analyze_us_asset(symbol, timeframe)
                 )
             except Exception as error:
                 print(
-                    f"Skipping {symbol} ({timeframe}) after fetch failure: {error}",
+                    f"Skipping {symbol} ({timeframe}) after yfinance failure: {error}",
                     file=sys.stderr,
                 )
     return result
@@ -188,7 +274,12 @@ def generate_signals() -> dict[str, list[dict[str, Any]]]:
 def main() -> None:
     signals = generate_signals()
     OUTPUT_PATH.write_text(json.dumps(signals, indent=2), encoding="utf-8")
-    print(f"Wrote {sum(map(len, signals.values()))} signals to {OUTPUT_PATH}")
+    count = sum(
+        len(records)
+        for market_data in signals.values()
+        for records in market_data.values()
+    )
+    print(f"Wrote {count} signals to {OUTPUT_PATH}")
 
 
 if __name__ == "__main__":

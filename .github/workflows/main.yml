@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install ccxt pandas numpy
+      - run: pip install ccxt pandas numpy yfinance
       - run: |
           if [ -f "signal_engine.py" ]; then
             python signal_engine.py
