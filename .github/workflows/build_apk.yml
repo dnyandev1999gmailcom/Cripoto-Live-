@@ -17,7 +17,7 @@ jobs:
       - run: pip install ccxt pandas numpy yfinance
       - name: Run scripts
         env:
-          CMC_API_KEY: ${{ secrets.CMC_API_KEY }}
+          CMC_PRO_API_KEY: ${{ secrets.CMC_PRO_API_KEY }}
         run: |
           if [ -f "signal_engine.py" ]; then
             python signal_engine.py

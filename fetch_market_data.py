@@ -14,7 +14,7 @@ OUTPUT_PATH = Path("market_data.json")
 
 def fetch_market_data(api_key: str) -> dict:
     if not api_key:
-        raise ValueError("CMC_API_KEY is required")
+        raise ValueError("CMC_PRO_API_KEY is required")
 
     url = f"{API_URL}?{urlencode({'symbol': ','.join(SYMBOLS), 'convert': 'USD'})}"
     request = Request(url, headers={"X-CMC_PRO_API_KEY": api_key})
@@ -63,7 +63,7 @@ def fetch_market_data(api_key: str) -> dict:
 
 
 def main() -> None:
-    market_data = fetch_market_data(os.environ.get("CMC_API_KEY", ""))
+    market_data = fetch_market_data(os.environ.get("CMC_PRO_API_KEY", ""))
     OUTPUT_PATH.write_text(
         json.dumps(market_data, indent=2) + "\n",
         encoding="utf-8",
