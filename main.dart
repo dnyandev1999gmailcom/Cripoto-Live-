@@ -11,7 +11,7 @@ class CryptoSignalApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Market Rules Dashboard',
+        title: 'Crypto Pro',
         debugShowCheckedModeBanner: false,
         theme: ThemeData.dark().copyWith(
           scaffoldBackgroundColor: const Color(0xFF0B0E14),
@@ -36,12 +36,11 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
   static final Uri _dataUrl = Uri.parse(
     'https://raw.githubusercontent.com/dnyandev1999gmailcom/Cripoto-Live-/main/signals.json',
   );
+  static final Uri _marketDataUrl = Uri.parse(
+    'https://raw.githubusercontent.com/dnyandev1999gmailcom/Cripoto-Live-/main/market_data.json',
+  );
   static const List<String> _timeframes = ['1h', '4h'];
-  static const List<String> _cryptoExchanges = [
-    'Delta Exchange India',
-    'CoinSwitch PRO',
-    'Binance',
-  ];
+  static const List<String> _cryptoDataSources = ['CoinMarketCap'];
   static const List<String> _usExchanges = ['NASDAQ', 'NYSE'];
   static const Map<String, String> _tickerExchanges = {
     'AAPL': 'NASDAQ',
@@ -51,10 +50,13 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
   };
 
   String _market = 'crypto';
-  String _selectedExchange = _cryptoExchanges.first;
+  String _selectedExchange = _cryptoDataSources.first;
   String _selectedTimeframe = '4h';
   String _mode = 'Spot';
   Map<String, dynamic>? _signals;
+  List<Map<String, dynamic>> _marketCoins = const [];
+  String? _marketDataError;
+  String? _marketDataUpdatedAt;
   bool _isLoading = true;
   String? _errorMessage;
   bool _proPreviewUnlocked = false;
@@ -84,6 +86,7 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
       _isLoading = true;
       _errorMessage = null;
     });
+    await _fetchMarketData();
     try {
       final response = await http.get(_dataUrl);
       if (response.statusCode != 200) {
@@ -134,6 +137,50 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
     }
   }
 
+  Future<void> _fetchMarketData() async {
+    try {
+      final response = await http.get(_marketDataUrl);
+      if (response.statusCode != 200) {
+        throw Exception(
+          'Market data service returned HTTP ${response.statusCode}',
+        );
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic> ||
+          decoded['provider'] != 'CoinMarketCap' ||
+          decoded['coins'] is! List) {
+        throw const FormatException('Market data response is invalid');
+      }
+      final rawCoins = decoded['coins'] as List;
+      if (rawCoins.any((coin) => coin is! Map<String, dynamic>)) {
+        throw const FormatException(
+          'Market data contains invalid coin records',
+        );
+      }
+      final coins = rawCoins.cast<Map<String, dynamic>>();
+      if (coins.isEmpty ||
+          coins.any(
+            (coin) =>
+                coin['symbol'] == null ||
+                coin['name'] == null ||
+                coin['price_usd'] is! num,
+          )) {
+        throw const FormatException('Market data has invalid coin quotes');
+      }
+      if (!mounted) return;
+      setState(() {
+        _marketCoins = coins;
+        _marketDataUpdatedAt = decoded['updated_at']?.toString();
+        _marketDataError = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _marketDataError = 'CoinMarketCap prices could not be loaded.';
+      });
+    }
+  }
+
   Color _signalColor(String signal) {
     switch (signal) {
       case 'BUY':
@@ -149,7 +196,7 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
     setState(() {
       _market = market;
       _selectedExchange =
-          market == 'crypto' ? _cryptoExchanges.first : _usExchanges.first;
+          market == 'crypto' ? _cryptoDataSources.first : _usExchanges.first;
     });
   }
 
@@ -161,14 +208,14 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
         : null;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Market Rules Dashboard'),
+        title: const Text('Crypto Pro'),
         actions: [
           TextButton(
             onPressed: () => _showProPlan(context),
             child: const Text('Pro Plan (Monthly)'),
           ),
           IconButton(
-            tooltip: 'Refresh signals',
+            tooltip: 'Refresh market data and signals',
             icon: const Icon(Icons.refresh, color: Colors.cyanAccent),
             onPressed: _isLoading ? null : _fetchSignals,
           ),
@@ -196,7 +243,7 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
                         value: _selectedExchange,
                         decoration: InputDecoration(
                           labelText:
-                              _market == 'crypto' ? 'Crypto exchange' : 'Venue',
+                              _market == 'crypto' ? 'Crypto data source' : 'Venue',
                           border: const OutlineInputBorder(),
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 12,
@@ -205,12 +252,14 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
                         ),
                         dropdownColor: const Color(0xFF151A23),
                         items: (_market == 'crypto'
-                                ? _cryptoExchanges
+                                ? _cryptoDataSources
                                 : _usExchanges)
                             .map((exchange) => DropdownMenuItem(
                                   value: exchange,
-                                  child: Text(exchange,
-                                      overflow: TextOverflow.ellipsis),
+                                  child: Text(
+                                    exchange,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ))
                             .toList(),
                         onChanged: (value) {
@@ -253,7 +302,7 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Crypto data: Kraken • US data: yfinance. Venue selection is for display context only; no orders are routed.',
+                  'Crypto quotes: CoinMarketCap • signals: Kraken • US data: yfinance. No orders are routed.',
                   style: TextStyle(color: Colors.white54, fontSize: 11),
                 ),
               ],
@@ -274,16 +323,31 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
                         ),
                       )
                     : signals.isEmpty
-                        ? const Center(
-                            child: Text('No market data available for this venue.'),
-                          )
+                        ? _market == 'crypto'
+                            ? RefreshIndicator(
+                                onRefresh: _fetchSignals,
+                                child: ListView(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(14, 4, 14, 16),
+                                  children: [_buildMarketDataCard()],
+                                ),
+                              )
+                            : const Center(
+                                child: Text(
+                                    'No market data available for this venue.'),
+                              )
                         : RefreshIndicator(
                             onRefresh: _fetchSignals,
                             child: ListView.builder(
                               padding:
                                   const EdgeInsets.fromLTRB(14, 4, 14, 16),
-                              itemCount: signals.length,
+                              itemCount: signals.length +
+                                  (_market == 'crypto' ? 1 : 0),
                               itemBuilder: (context, index) {
+                                if (_market == 'crypto' && index == 0) {
+                                  return _buildMarketDataCard();
+                                }
+                                if (_market == 'crypto') index--;
                                 final item =
                                     signals[index] as Map<String, dynamic>;
                                 final symbol = item['symbol'].toString();
@@ -436,6 +500,64 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
       bottomNavigationBar: _FoQuickPanel(
         signal: quickPanelSignal,
         mode: _mode,
+      ),
+    );
+  }
+
+  Widget _buildMarketDataCard() {
+    final coins = _marketCoins;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: Colors.white10),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'CoinMarketCap • Market quotes',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            if (_marketDataUpdatedAt != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Cache updated: $_marketDataUpdatedAt',
+                style: const TextStyle(color: Colors.white54, fontSize: 11),
+              ),
+            ],
+            if (_marketDataError != null) ...[
+              const SizedBox(height: 8),
+              Text(_marketDataError!,
+                  style: const TextStyle(color: Colors.redAccent)),
+            ] else if (coins.isEmpty) ...[
+              const SizedBox(height: 8),
+              const Text('Market quotes are not available yet.',
+                  style: TextStyle(color: Colors.white70)),
+            ] else ...[
+              const SizedBox(height: 8),
+              for (final coin in coins)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('${coin['name']} (${coin['symbol']})'),
+                  subtitle: Text(
+                    '24h: ${coin['percent_change_24h'] ?? 'N/A'}%  •  '
+                    'Market cap: \$${coin['market_cap_usd'] ?? 'N/A'}',
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                  trailing: Text(
+                    '\$${(coin['price_usd'] as num).toStringAsFixed(2)}',
+                    style: const TextStyle(
+                      color: Colors.cyanAccent,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+            ],
+          ],
+        ),
       ),
     );
   }

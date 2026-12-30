@@ -1,4 +1,4 @@
-name: Build Flutter APK on Cloud
+name: Build Crypto Pro and refresh market data
 on:
   push:
     branches: [ main ]
@@ -20,12 +20,17 @@ jobs:
       - run: |
           if [ -f "signal_engine.py" ]; then
             python signal_engine.py
+            python fetch_market_data.py
             git config user.name "SignalBot"
             git config user.email "bot@github.com"
-            git add signals.json
-            git commit -m "Update signals" || true
-            git push || true
+            git add signals.json market_data.json
+            if ! git diff --cached --quiet; then
+              git commit -m "Update market data"
+              git push
+            fi
           fi
+        env:
+          CMC_API_KEY: ${{ secrets.CMC_API_KEY }}
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
@@ -33,6 +38,7 @@ jobs:
           flutter create crypto_app
           python - <<'PY'
           from pathlib import Path
+          import re
 
           manifest = Path("crypto_app/android/app/src/main/AndroidManifest.xml")
           content = manifest.read_text(encoding="utf-8")
@@ -44,6 +50,14 @@ jobs:
           if application_tag not in content:
               raise SystemExit(f"Could not find <application> in {manifest}")
           content = content.replace(application_tag, permissions + application_tag, 1)
+          content, label_count = re.subn(
+              r'android:label="[^"]+"',
+              'android:label="Crypto Pro"',
+              content,
+              count=1,
+          )
+          if label_count != 1:
+              raise SystemExit(f"Could not find android:label in {manifest}")
           manifest.write_text(content, encoding="utf-8")
           PY
           cp main.dart crypto_app/lib/main.dart
