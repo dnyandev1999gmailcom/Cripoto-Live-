@@ -17,20 +17,23 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install ccxt pandas numpy yfinance
-      - run: |
-          if [ -f "signal_engine.py" ]; then
-            python signal_engine.py
-            python fetch_market_data.py
-            git config user.name "SignalBot"
-            git config user.email "bot@github.com"
-            git add signals.json market_data.json
-            if ! git diff --cached --quiet; then
-              git commit -m "Update market data"
-              git push
-            fi
-          fi
+      - name: Run scripts
         env:
           CMC_API_KEY: ${{ secrets.CMC_API_KEY }}
+        run: |
+          if [ -f "signal_engine.py" ]; then
+            python signal_engine.py
+          fi
+          python fetch_market_data.py
+      - name: Commit generated data
+        run: |
+          git config user.name "SignalBot"
+          git config user.email "bot@github.com"
+          git add signals.json market_data.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update market data"
+            git push
+          fi
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
