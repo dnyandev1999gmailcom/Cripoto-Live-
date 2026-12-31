@@ -6,9 +6,17 @@ The app reads cached USD quotes for BTC, ETH, and PAXG from `market_data.json`.
 The scheduled GitHub Actions workflow refreshes this file hourly; the API key
 is used only by the workflow and is not included in the APK.
 
-Copy `.env.example` to `.env` and add your newly rotated key:
+## Local development
+
+The repository does not include Flutter or generated JSON cache files. Install
+the Python dependencies used by both data scripts, then run them from the
+repository root:
 
 ```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python signal_engine.py
 cp .env.example .env
 # Edit .env and set CMC_PRO_API_KEY=your_key
 set -a
@@ -16,6 +24,11 @@ set -a
 set +a
 python fetch_market_data.py
 ```
+
+`signal_engine.py` writes `signals.json` using Kraken for crypto and yfinance
+for US-market candles. `fetch_market_data.py` writes `market_data.json` using
+CoinMarketCap. Both JSON files are generated data and should be refreshed by
+running the scripts or the GitHub Actions workflow rather than edited manually.
 
 `.env` is ignored by Git. Never commit it or put the key in source code.
 For GitHub Actions, add a repository secret named `CMC_PRO_API_KEY` under
