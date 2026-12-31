@@ -1,0 +1,8 @@
+{
+  "servers": {
+    "coinmarketcap": {
+      "type": "http",
+      "url": "${env:CMC_MCP_URL}"
+    }
+  }
+}

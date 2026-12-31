@@ -23,3 +23,23 @@ For GitHub Actions, add a repository secret named `CMC_PRO_API_KEY` under
 **Build Crypto Pro and refresh market data** workflow once from the Actions tab.
 The market quotes appear in the Crypto section and can be reloaded with the
 refresh button.
+
+## CoinMarketCap MCP in VS Code
+
+`.vscode/mcp.json` defines a remote HTTP MCP server and reads its URL from
+`CMC_MCP_URL`. Set that variable to the official MCP endpoint from the
+CoinMarketCap AI Agent Hub documentation. To load it from `.env` when starting
+VS Code:
+
+```sh
+set -a
+. ./.env
+set +a
+code .
+```
+
+The MCP authentication method is not configured because it could not be
+verified from the documentation endpoint in this environment. Add credentials
+only in the format required by CoinMarketCap; do not commit them to this
+repository. The connection will not work until a valid endpoint and any required
+authentication are configured.
