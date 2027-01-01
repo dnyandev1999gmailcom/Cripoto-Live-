@@ -64,6 +64,22 @@ jobs:
           manifest.write_text(content, encoding="utf-8")
           PY
           cp main.dart crypto_app/lib/main.dart
+          mkdir -p crypto_app/assets
+          cp signals.json crypto_app/assets/signals.json
+          cp market_data.json crypto_app/assets/market_data.json
+          python - <<'PY'
+          from pathlib import Path
+
+          pubspec = Path("crypto_app/pubspec.yaml")
+          content = pubspec.read_text(encoding="utf-8")
+          assets = "  assets:\n    - assets/signals.json\n    - assets/market_data.json\n"
+          if "  assets:" not in content:
+              if "flutter:\n" in content:
+                  content = content.replace("flutter:\n", "flutter:\n" + assets, 1)
+              else:
+                  content = content.rstrip() + "\n\nflutter:\n" + assets
+          pubspec.write_text(content, encoding="utf-8")
+          PY
           cd crypto_app
           flutter pub add http webview_flutter
           flutter build apk --release
