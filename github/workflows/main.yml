@@ -1,0 +1,81 @@
+
+name: Build Crypto Pro and refresh market data
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+  schedule:
+    - cron: '1 * * * *'
+
+jobs:
+  build_signals_and_app:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install ccxt pandas numpy yfinance
+      - name: Run scripts
+        env:
+          CMC_PRO_API_KEY: ${{ secrets.CMC_PRO_API_KEY }}
+        run: |
+          if [ -f "signal_engine.py" ]; then
+            python signal_engine.py
+          fi
+          python fetch_market_data.py
+      - name: Commit generated data
+        run: |
+          git config user.name "SignalBot"
+          git config user.email "bot@github.com"
+          git add signals.json market_data.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update market data"
+            git push
+          fi
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+      - name: Build Flutter APK
+        run: |
+          flutter create --overwrite crypto_app
+          python - <<'PY'
+          from pathlib import Path
+
+          manifest = Path("crypto_app/android/app/src/main/AndroidManifest.xml")
+          content = manifest.read_text(encoding="utf-8")
+          permissions = (
+              '    <uses-permission android:name="android.permission.INTERNET"/>\n'
+              '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n'
+          )
+          if "android.permission.INTERNET" not in content:
+              content = content.replace("<application", permissions + "    <application", 1)
+          manifest.write_text(content, encoding="utf-8")
+          PY
+          cp main.dart crypto_app/lib/main.dart
+          mkdir -p crypto_app/assets
+          cp signals.json crypto_app/assets/signals.json
+          cp market_data.json crypto_app/assets/market_data.json
+          python - <<'PY'
+          from pathlib import Path
+
+          pubspec = Path("crypto_app/pubspec.yaml")
+          content = pubspec.read_text(encoding="utf-8")
+          assets = "  assets:\n    - assets/signals.json\n    - assets/market_data.json\n"
+          if "  assets:" not in content:
+              if "flutter:\n" in content:
+                  content = content.replace("flutter:\n", "flutter:\n" + assets, 1)
+              else:
+                  content = content.rstrip() + "\n\nflutter:\n" + assets
+          pubspec.write_text(content, encoding="utf-8")
+          PY
+          cd crypto_app
+          flutter pub add http webview_flutter
+          flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Crypto-Rules-MVP-APK
+          path: crypto_app/build/app/outputs/flutter-apk/app-release.apk
