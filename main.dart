@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -88,97 +90,126 @@ class _SignalDashboardScreenState extends State<SignalDashboardScreen> {
     });
     await _fetchMarketData();
     try {
-      final response = await http.get(_dataUrl);
+      final response = await http
+          .get(
+            _dataUrl,
+            headers: const {'Accept': 'application/json'},
+          )
+          .timeout(const Duration(seconds: 30));
       if (response.statusCode != 200) {
         throw Exception('Signal service returned HTTP ${response.statusCode}');
       }
-      final decoded = jsonDecode(response.body);
-      if (decoded is! Map<String, dynamic> ||
-          !decoded.keys.toSet().containsAll({'crypto', 'us_market'})) {
-        throw const FormatException('Signal response has no market sections');
-      }
-      for (final market in ['crypto', 'us_market']) {
-        final marketData = decoded[market];
-        if (marketData is! Map<String, dynamic> ||
-            !marketData.keys.toSet().containsAll(_timeframes)) {
-          throw FormatException('Signal response has invalid $market data');
-        }
-        for (final timeframe in _timeframes) {
-          final records = marketData[timeframe];
-          if (records is! List ||
-              records.any(
-                (record) =>
-                    record is! Map<String, dynamic> ||
-                    record['timeframe'] != timeframe ||
-                    record['symbol'] == null ||
-                    record['price'] == null ||
-                    record['stopLoss'] == null ||
-                    record['targets'] is! List ||
-                    (record['targets'] as List).length != 5,
-              )) {
-            throw FormatException(
-              'Signal response has invalid $market $timeframe records',
-            );
-          }
-        }
-      }
-      if (!mounted) return;
-      setState(() {
-        _signals = decoded;
-        _isLoading = false;
-      });
+      await _setSignalsJson(response.body);
     } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _errorMessage =
-            'Signals could not be loaded. Check your internet connection or data URL.';
-        _isLoading = false;
-      });
+      try {
+        final bundled = await rootBundle.loadString('assets/signals.json');
+        await _setSignalsJson(bundled);
+      } catch (_) {
+        if (!mounted) return;
+        setState(() {
+          _errorMessage =
+              'Signals could not be loaded. Check your internet connection or data URL.';
+          _isLoading = false;
+        });
+      }
     }
+  }
+
+  Future<void> _setSignalsJson(String body) async {
+    final decoded = jsonDecode(body);
+    if (decoded is! Map<String, dynamic> ||
+        !decoded.keys.toSet().containsAll({'crypto', 'us_market'})) {
+      throw const FormatException('Signal response has no market sections');
+    }
+    for (final market in ['crypto', 'us_market']) {
+      final marketData = decoded[market];
+      if (marketData is! Map<String, dynamic> ||
+          !marketData.keys.toSet().containsAll(_timeframes)) {
+        throw FormatException('Signal response has invalid $market data');
+      }
+      for (final timeframe in _timeframes) {
+        final records = marketData[timeframe];
+        if (records is! List ||
+            records.any(
+              (record) =>
+                  record is! Map<String, dynamic> ||
+                  record['timeframe'] != timeframe ||
+                  record['symbol'] == null ||
+                  record['price'] == null ||
+                  record['stopLoss'] == null ||
+                  record['targets'] is! List ||
+                  (record['targets'] as List).length != 5,
+            )) {
+          throw FormatException(
+            'Signal response has invalid $market $timeframe records',
+          );
+        }
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _signals = decoded;
+      _isLoading = false;
+    });
   }
 
   Future<void> _fetchMarketData() async {
     try {
-      final response = await http.get(_marketDataUrl);
+      final response = await http
+          .get(
+            _marketDataUrl,
+            headers: const {'Accept': 'application/json'},
+          )
+          .timeout(const Duration(seconds: 30));
       if (response.statusCode != 200) {
         throw Exception(
           'Market data service returned HTTP ${response.statusCode}',
         );
       }
-      final decoded = jsonDecode(response.body);
-      if (decoded is! Map<String, dynamic> ||
-          decoded['provider'] != 'CoinMarketCap' ||
-          decoded['coins'] is! List) {
-        throw const FormatException('Market data response is invalid');
+      await _setMarketDataJson(response.body);
+    } catch (_) {
+      try {
+        final bundled =
+            await rootBundle.loadString('assets/market_data.json');
+        await _setMarketDataJson(bundled);
+      } catch (_) {
+        if (!mounted) return;
+        setState(() {
+          _marketDataError = 'CoinMarketCap prices could not be loaded.';
+        });
       }
-      final rawCoins = decoded['coins'] as List;
-      if (rawCoins.any((coin) => coin is! Map<String, dynamic>)) {
-        throw const FormatException(
-          'Market data contains invalid coin records',
-        );
-      }
-      final coins = rawCoins.cast<Map<String, dynamic>>();
-      if (coins.isEmpty ||
-          coins.any(
-            (coin) =>
-                coin['symbol'] == null ||
-                coin['name'] == null ||
-                coin['price_usd'] is! num,
-          )) {
-        throw const FormatException('Market data has invalid coin quotes');
-      }
-      if (!mounted) return;
-      setState(() {
-        _marketCoins = coins;
-        _marketDataUpdatedAt = decoded['updated_at']?.toString();
-        _marketDataError = null;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _marketDataError = 'CoinMarketCap prices could not be loaded.';
-      });
     }
+  }
+
+  Future<void> _setMarketDataJson(String body) async {
+    final decoded = jsonDecode(body);
+    if (decoded is! Map<String, dynamic> ||
+        decoded['provider'] != 'CoinMarketCap' ||
+        decoded['coins'] is! List) {
+      throw const FormatException('Market data response is invalid');
+    }
+    final rawCoins = decoded['coins'] as List;
+    if (rawCoins.any((coin) => coin is! Map<String, dynamic>)) {
+      throw const FormatException(
+        'Market data contains invalid coin records',
+      );
+    }
+    final coins = rawCoins.cast<Map<String, dynamic>>();
+    if (coins.isEmpty ||
+        coins.any(
+          (coin) =>
+              coin['symbol'] == null ||
+              coin['name'] == null ||
+              coin['price_usd'] is! num,
+        )) {
+      throw const FormatException('Market data has invalid coin quotes');
+    }
+    if (!mounted) return;
+    setState(() {
+      _marketCoins = coins;
+      _marketDataUpdatedAt = decoded['updated_at']?.toString();
+      _marketDataError = null;
+    });
   }
 
   Color _signalColor(String signal) {
