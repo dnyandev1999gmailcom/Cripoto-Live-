@@ -1,33 +1,33 @@
 {
   "provider": "CoinMarketCap",
-  "updated_at": "2027-01-01T16:36:00.652152+00:00",
+  "updated_at": "2027-01-01T16:38:16.754495+00:00",
   "coins": [
     {
       "symbol": "BTC",
       "name": "Bitcoin",
-      "price_usd": 49038.54361120612,
-      "percent_change_24h": -0.57659687573,
-      "market_cap_usd": 987303378343.8031,
-      "volume_24h_usd": 16117303047.148119,
-      "last_updated": "2027-01-01T16:35:02.000Z"
+      "price_usd": 49035.00985358615,
+      "percent_change_24h": -0.385087431114,
+      "market_cap_usd": 987232232453.662,
+      "volume_24h_usd": 16012470856.97686,
+      "last_updated": "2027-01-01T16:37:02.000Z"
     },
     {
       "symbol": "ETH",
       "name": "Ethereum",
-      "price_usd": 1612.1894894213967,
-      "percent_change_24h": 1.474179764751,
-      "market_cap_usd": 197260333596.04834,
-      "volume_24h_usd": 6026699151.036172,
-      "last_updated": "2027-01-01T16:35:02.000Z"
+      "price_usd": 1611.5376268555556,
+      "percent_change_24h": 1.70274499289,
+      "market_cap_usd": 197180574592.50668,
+      "volume_24h_usd": 5932130564.035193,
+      "last_updated": "2027-01-01T16:37:02.000Z"
     },
     {
       "symbol": "PAXG",
       "name": "PAX Gold",
-      "price_usd": 3550.409051134938,
-      "percent_change_24h": -0.085036912821,
-      "market_cap_usd": 1535591190.288155,
-      "volume_24h_usd": 34859906.72497444,
-      "last_updated": "2027-01-01T16:35:02.000Z"
+      "price_usd": 3550.1065928415783,
+      "percent_change_24h": -0.074995258031,
+      "market_cap_usd": 1535460373.7303941,
+      "volume_24h_usd": 34810225.44962249,
+      "last_updated": "2027-01-01T16:37:02.000Z"
     }
   ]
 }
